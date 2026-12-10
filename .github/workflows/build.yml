@@ -1,0 +1,35 @@
+name: Build Toshis installer
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install packages
+        run: npm install
+
+      - name: Make the app icon
+        run: |
+          npm install --no-save sharp
+          node scripts/make-icons.js
+
+      - name: Build the installer
+        run: npm run build
+
+      - name: Save the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Toshis-Installer
+          path: dist/*.exe
