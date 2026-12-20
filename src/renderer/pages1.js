@@ -47,7 +47,7 @@
     const latest = mine('orders').slice().sort(byDateDesc).slice(0, 6);
     const stat = (label, value, cls) => `<div class='card stat'><div class='label'>${esc(label)}</div><div class='value ${cls || ''}'>${value}</div></div>`;
     const alertHtml = (low.length || debtors.length)
-      ? low.map(s => `<div style='margin-bottom:8px'><span class='pill amber'>${esc(t('lowStock'))}</span> ${esc(s.name)}: ${num(s.quantity)} ${esc(s.unit || '')}</div>`).join('')
+      ? low.map(s => `<div style='margin-bottom:8px'><span class='pill amber'>${esc(t('lowStock'))}</span> ${esc(s.name)}: ${num(s.quantity)}</div>`).join('')
         + debtors.map(x => `<div style='margin-bottom:8px'><span class='pill red'>${esc(t('owed'))}</span> ${esc(x.c.name)} ${esc(t('owesMsg'))} ${money(x.owed)}</div>`).join('')
       : `<div class='empty'>${esc(t('noAlerts'))}</div>`;
     const latestHtml = latest.length
@@ -79,6 +79,20 @@
       <div class='card'>${rows.length ? `<div class='table-wrap'><table><thead><tr><th>${esc(t('orderNo'))}</th><th>${esc(t('date'))}</th><th>${esc(t('customer'))}</th><th>${esc(t('item'))}</th><th>${esc(t('total'))}</th><th>${esc(t('paid'))}</th><th>${esc(t('owed'))}</th><th>${esc(t('status'))}</th><th>${esc(t('actions'))}</th></tr></thead><tbody>${body}</tbody></table></div>` : `<div class='empty'>${esc(t('noData'))}</div>`}</div>`;
   };
 
+
+  // ---------- item suggestions ----------
+  // Names come from the saved suggestion list, supplies, and past orders. Hidden names never appear.
+  function itemSuggestions() {
+    const hidden = new Set(mine('catalog').filter(c => c.hidden).map(c => String(c.name).trim().toLowerCase()));
+    const seen = new Set(), out = [];
+    const add = n => { const k = String(n || '').trim(); const key = k.toLowerCase(); if (k && !seen.has(key) && !hidden.has(key)) { seen.add(key); out.push(k); } };
+    mine('catalog').filter(c => !c.hidden).forEach(c => add(c.name));
+    mine('supplies').forEach(x => add(x.name));
+    mine('orders').forEach(o => add(o.item));
+    return out.sort((a, b) => a.localeCompare(b));
+  }
+  TS.itemSuggestions = itemSuggestions;
+
   acts.openOrder = function (el) {
     const id = el && el.dataset ? el.dataset.id : null;
     const o = id ? S.data.orders.find(x => x.id === id) : { number: nextNumber(), date: today(), quantity: 1, unitPrice: '', cost: 0, status: 'pending', theme: 'clean', item: '', customerId: '', customerName: '', notes: '' };
@@ -87,7 +101,7 @@
     openModal(`<h3>${esc(id ? t('editOrder') : t('newOrder'))}</h3><input type='hidden' name='id' value='${esc(id || '')}'>
       <div class='row2'>${fld(t('orderNo'), 'number', o.number)}${fld(t('date'), 'date', o.date, `type='date'`)}</div>
       <div class='row2'>${sel(t('customer'), 'customerId', custs, o.customerId)}${fld(t('customerName'), 'customerName', o.customerName)}</div>
-      ${fld(t('item'), 'item', o.item)}
+      ${fld(t('item'), 'item', o.item, `list='itemList' autocomplete='off'`)}<datalist id='itemList'>${itemSuggestions().map(n => `<option value='${esc(n)}'>`).join('')}</datalist>
       <div class='row2'>${fld(t('quantity'), 'quantity', o.quantity, `type='number' min='1'`)}${fld(t('unitPrice'), 'unitPrice', o.unitPrice, `type='number' min='0'`)}</div>
       <div class='row2'>${fld(t('orderCost'), 'cost', o.cost, `type='number' min='0'`)}${sel(t('status'), 'status', [['pending', t('pending')], ['working', t('working')], ['delivered', t('delivered')]], o.status)}</div>
       ${sel(t('theme'), 'theme', THEMES.map(x => [x[0], t(x[1])]), o.theme)}${fld(t('notes'), 'notes', o.notes)}${modalButtons('saveOrder')}`);
@@ -99,6 +113,9 @@
     const fields = { number: f.number, date: f.date, customerId: f.customerId, customerName: f.customerName, item: String(f.item).trim(), quantity: qty, unitPrice: price, total: qty * price, cost: num(f.cost), status: f.status, theme: f.theme, notes: f.notes };
     if (!f.id) fields.storeId = S.storeId;
     await call('data:save', { type: 'orders', id: f.id || null, fields });
+    // Using a name that was deleted from the suggestions brings it back.
+    const hid = mine('catalog').find(c => c.hidden && String(c.name).trim().toLowerCase() === fields.item.toLowerCase());
+    if (hid && has('orders.edit')) await call('data:save', { type: 'catalog', id: hid.id, fields: { hidden: false } });
     closeModal(); await refreshAll(); toast(t('saved'));
   };
   acts.delOrder = el => askDelete('orders', el.dataset.id);

@@ -84,7 +84,9 @@ class Auth {
 
   addUser(data) {
     const me = this.require('users.manage');
-    if (!perms.canManageRole(me, data.role)) throw new Error('You cannot create a user with that role.');
+    const makingSuper = data.role === 'superadmin';
+    if (makingSuper && me.role !== 'superadmin') throw new Error('Only a Super Admin can create another Super Admin.');
+    if (!makingSuper && !perms.canManageRole(me, data.role)) throw new Error('You cannot create a user with that role.');
     this._checkNewCredentials(data.username, data.password);
     const id = this.store.newId();
     this.store.put('users', id, {
@@ -104,19 +106,29 @@ class Auth {
     const me = this.require('users.manage');
     const target = this.store.get('users', id);
     if (!target) throw new Error('User not found.');
-    if (!perms.canManageRole(me, target.role)) throw new Error('You cannot change this user.');
+    const isSuper = me.role === 'superadmin';
+    if (!isSuper && !perms.canManageRole(me, target.role)) throw new Error('You cannot change this user.');
     const fields = {};
     if (data.fullName !== undefined) fields.fullName = String(data.fullName).trim();
-    if (data.role !== undefined) {
-      if (!perms.canManageRole(me, data.role)) throw new Error('You cannot give that role.');
-      if (target.role === 'superadmin') throw new Error('The Super Admin role cannot be changed.');
+    if (data.username !== undefined) {
+      if (!isSuper) throw new Error('Only a Super Admin can change a username.');
+      const name = String(data.username).trim().toLowerCase();
+      if (!/^[a-z0-9._-]{3,30}$/.test(name)) throw new Error('Username must be 3 to 30 letters, numbers, dots, dashes or underscores.');
+      if (this.store.list('users').some(u => u.username === name && u.id !== id)) throw new Error('That username is taken.');
+      fields.username = name;
+    }
+    if (data.role !== undefined && data.role !== target.role) {
+      if (data.role === 'superadmin' || target.role === 'superadmin') {
+        if (!isSuper) throw new Error('Only a Super Admin can change that role.');
+        if (target.role === 'superadmin' && this._superCount() <= 1) throw new Error('There must always be at least one Super Admin.');
+      } else if (!perms.canManageRole(me, data.role)) throw new Error('You cannot give that role.');
       fields.role = data.role;
     }
     if (data.stores !== undefined) fields.stores = this._cleanList(data.stores);
     if (data.grant !== undefined) fields.grant = this._cleanPerms(data.grant);
     if (data.deny !== undefined) fields.deny = this._cleanPerms(data.deny);
     if (data.disabled !== undefined) {
-      if (target.role === 'superadmin') throw new Error('The Super Admin cannot be disabled.');
+      if (data.disabled && target.role === 'superadmin' && (this._superCount() <= 1 || me.id === id)) throw new Error('You cannot disable the last active Super Admin or yourself.');
       fields.disabled = !!data.disabled;
     }
     this.store.put('users', id, fields, me.id);
@@ -127,7 +139,7 @@ class Auth {
     const me = this.require('users.manage');
     const target = this.store.get('users', id);
     if (!target) throw new Error('User not found.');
-    if (!perms.canManageRole(me, target.role) && me.id !== id) throw new Error('You cannot reset this password.');
+    if (me.role !== 'superadmin' && !perms.canManageRole(me, target.role) && me.id !== id) throw new Error('You cannot reset this password.');
     this._checkPassword(newPassword);
     this.store.put('users', id, { passwordHash: bcrypt.hashSync(newPassword, 10) }, me.id);
     return true;
@@ -146,9 +158,11 @@ class Auth {
     const me = this.require('users.manage');
     const target = this.store.get('users', id);
     if (!target) throw new Error('User not found.');
-    if (target.role === 'superadmin') throw new Error('The Super Admin cannot be removed.');
-    if (!perms.canManageRole(me, target.role)) throw new Error('You cannot remove this user.');
     if (me.id === id) throw new Error('You cannot remove yourself.');
+    if (target.role === 'superadmin') {
+      if (me.role !== 'superadmin') throw new Error('You cannot remove this user.');
+      if (this._superCount() <= 1) throw new Error('There must always be at least one Super Admin.');
+    } else if (!perms.canManageRole(me, target.role)) throw new Error('You cannot remove this user.');
     this.store.remove('users', id, me.id);
     return true;
   }
@@ -162,6 +176,8 @@ class Auth {
     this.store.put('settings', 'rolePermissions', { value: table }, me.id);
     return table;
   }
+
+  _superCount() { return this.store.list('users').filter(u => u.role === 'superadmin' && !u.disabled).length; }
 
   // ---------- helpers ----------
   _checkNewCredentials(username, password) {

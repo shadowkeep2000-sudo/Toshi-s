@@ -75,7 +75,9 @@ function registerHandlers() {
     payments:  { view: 'orders.view',     edit: 'payments.record',  del: 'orders.delete', create: 'payments.record' },
     supplies:  { view: 'inventory.view',  edit: 'inventory.edit',   del: 'inventory.edit', create: 'inventory.edit' },
     assets:    { view: 'inventory.view',  edit: 'inventory.edit',   del: 'inventory.edit', create: 'inventory.edit' },
-    expenses:  { view: 'expenses.view',   edit: 'expenses.edit',    del: 'expenses.delete', create: 'expenses.create' }
+    expenses:  { view: 'expenses.view',   edit: 'expenses.edit',    del: 'expenses.delete', create: 'expenses.create' },
+    categories:{ view: 'dashboard.view',  edit: 'inventory.edit',   del: 'inventory.edit',  create: 'inventory.edit' },
+    catalog:   { view: 'orders.view',     edit: 'orders.edit',      del: 'orders.edit',     create: 'orders.create' }
   };
 
   handle('data:list', (d) => {

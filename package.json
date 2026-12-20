@@ -1,6 +1,6 @@
 {
   "name": "toshis",
-  "version": "1.0.0",
+  "version": "0.2.0",
   "description": "Toshis - Accounting and management for poster businesses",
   "main": "src/main/main.js",
   "author": "Toshis",
@@ -19,8 +19,13 @@
   "build": {
     "appId": "com.toshis.app",
     "productName": "Toshis",
-    "directories": { "output": "dist" },
-    "files": ["src/**/*", "package.json"],
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
     "win": {
       "target": "nsis",
       "icon": "build/icon.png"

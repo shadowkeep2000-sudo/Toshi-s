@@ -25,7 +25,7 @@
   const S = {
     status: null, user: null, view: 'dashboard', storeId: prefs.get('storeId', null),
     year: new Date().getFullYear(), search: '', filter: '', skipCloud: false, roleEdit: 'accountant',
-    data: { stores: [], orders: [], customers: [], payments: [], supplies: [], assets: [], expenses: [] },
+    data: { stores: [], orders: [], customers: [], payments: [], supplies: [], assets: [], expenses: [], catalog: [], categories: [] },
     users: [], roles: null, activity: [],
     sync: { pending: 0, sharedDir: null, last: null },
     lang: prefs.get('lang', 'en'), currency: prefs.get('currency', 'IQD'), rate: prefs.get('rate', 1500),
@@ -160,7 +160,7 @@
   }
   async function loadData() {
     if (!S.user) return;
-    const defs = [['stores', 'dashboard.view'], ['orders', 'orders.view'], ['customers', 'customers.view'], ['payments', 'orders.view'], ['supplies', 'inventory.view'], ['assets', 'inventory.view'], ['expenses', 'expenses.view']];
+    const defs = [['stores', 'dashboard.view'], ['orders', 'orders.view'], ['customers', 'customers.view'], ['payments', 'orders.view'], ['supplies', 'inventory.view'], ['assets', 'inventory.view'], ['expenses', 'expenses.view'], ['catalog', 'orders.view'], ['categories', 'dashboard.view']];
     await Promise.all(defs.map(async d => { S.data[d[0]] = has(d[1]) ? await call('data:list', { type: d[0] }).catch(() => []) : []; }));
     if (!S.data.stores.some(s => s.id === S.storeId)) S.storeId = S.data.stores.length ? S.data.stores[0].id : null;
     prefs.set('storeId', S.storeId);

@@ -14,6 +14,63 @@
     closeModal(); await refreshAll(); toast(t('saved'));
   }
 
+  // ---------- categories (shared by supplies and expenses) ----------
+  const catsOf = kind => mine('categories').filter(c => c.kind === kind).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const catOptions = (kind, current) => {
+    const list = catsOf(kind).map(c => [c.name, c.name]);
+    if (current && !list.some(o => o[0] === current)) list.push([current, current]);
+    return [['', t('noCategory')]].concat(list);
+  };
+  const catPill = n => n ? `<span class='pill'>${esc(n)}</span>` : '';
+  const catFilterBar = kind => {
+    const cur = S.catFilter[kind] || '';
+    const opts = [['', t('allCategories')]].concat(catsOf(kind).map(c => [c.name, c.name]));
+    return `<div class='toolbar'><select class='input' style='width:auto' data-change='catFilter' data-kind='${kind}'>${opts.map(o => `<option value='${esc(o[0])}'${o[0] === cur ? ' selected' : ''}>${esc(o[1])}</option>`).join('')}</select>${has('inventory.edit') ? `<button class='btn small' data-act='manageCats' data-kind='${kind}'>${esc(t('manageCategories'))}</button>` : ''}</div>`;
+  };
+  S.catFilter = S.catFilter || { supplies: '', expenses: '' };
+  changes.catFilter = function (el) { S.catFilter[el.dataset.kind] = el.value; render(); };
+
+  acts.manageCats = function (el) {
+    const kind = el.dataset.kind;
+    const rows = catsOf(kind).map(c => `<tr><td>${esc(c.name)}</td><td style='white-space:nowrap'><button class='btn small' data-act='openCat' data-kind='${kind}' data-id='${esc(c.id)}'>${esc(t('edit'))}</button> <button class='btn small danger' data-act='delCat' data-kind='${kind}' data-id='${esc(c.id)}'>${esc(t('delete'))}</button></td></tr>`).join('');
+    openModal(`<h3>${esc(t('manageCategories'))}</h3>${rows ? table([t('name'), ''], rows) : noData()}
+      <div class='actions'><button class='btn' data-act='closeModal'>${esc(t('close'))}</button><button class='btn primary' data-act='openCat' data-kind='${kind}'>+ ${esc(t('addCategory'))}</button></div>`);
+  };
+  acts.openCat = function (el) {
+    const kind = el.dataset.kind, id = el.dataset.id || '';
+    const c = id ? S.data.categories.find(x => x.id === id) : { name: '' };
+    if (!c) return;
+    openModal(`<h3>${esc(id ? t('editCategory') : t('addCategory'))}</h3><input type='hidden' name='id' value='${esc(id)}'><input type='hidden' name='kind' value='${esc(kind)}'>${fld(t('name'), 'name', c.name)}${modalButtons('saveCat')}`);
+  };
+  acts.saveCat = async function () {
+    const f = readForm('#modalRoot'), name = String(f.name).trim();
+    if (!name) throw new Error(t('needName'));
+    if (catsOf(f.kind).some(c => c.id !== f.id && String(c.name).toLowerCase() === name.toLowerCase())) throw new Error(t('categoryExists'));
+    const fields = { name };
+    if (!f.id) { fields.storeId = S.storeId; fields.kind = f.kind; }
+    else {
+      // Renaming a category renames it on every supply or expense that uses it.
+      const old = S.data.categories.find(x => x.id === f.id);
+      if (old && old.name !== name) {
+        const type = old.kind === 'expenses' ? 'expenses' : 'supplies';
+        for (const r of mine(type).filter(x => x.category === old.name)) await call('data:save', { type, id: r.id, fields: { category: name } });
+      }
+    }
+    await call('data:save', { type: 'categories', id: f.id || null, fields });
+    await refreshAll();
+    acts.manageCats({ dataset: { kind: f.kind } }); toast(t('saved'));
+  };
+  // Deleting a category keeps the supplies or expenses; they simply become uncategorised.
+  acts.delCat = async function (el) {
+    const c = S.data.categories.find(x => x.id === el.dataset.id);
+    if (!c) return;
+    const type = c.kind === 'expenses' ? 'expenses' : 'supplies';
+    for (const r of mine(type).filter(x => x.category === c.name)) await call('data:save', { type, id: r.id, fields: { category: '' } });
+    await call('data:delete', { type: 'categories', id: c.id });
+    await refreshAll();
+    acts.manageCats({ dataset: { kind: c.kind } }); toast(t('saved'));
+  };
+
   // ---------- inventory: supplies and assets ----------
   V.inventory = function () {
     if (!store()) return noStore();
@@ -22,23 +79,36 @@
       const q = num(s.quantity), m = num(s.minQty), pct = Math.min(100, q / Math.max(1, m * 3) * 100);
       return `<div class='bar ${q <= m ? 'critical' : (q <= m * 2 ? 'low' : '')}'><i style='width:${pct}%'></i></div>`;
     };
-    const sup = mine('supplies').sort((a, b) => String(a.name).localeCompare(String(b.name))).map(s => `<tr><td>${esc(s.name)}</td><td>${num(s.quantity)} ${esc(s.unit || '')}</td><td style='min-width:120px'>${bar(s)}</td><td>${num(s.minQty)}</td><td>${canEdit ? `<button class='btn small' data-act='openSupply' data-id='${esc(s.id)}'>${esc(t('edit'))}</button> <button class='btn small danger' data-act='delSupply' data-id='${esc(s.id)}'>${esc(t('delete'))}</button>` : ''}</td></tr>`).join('');
+    const sup = mine('supplies').filter(x => !S.catFilter.supplies || x.category === S.catFilter.supplies).sort((a, b) => String(a.name).localeCompare(String(b.name))).map(s => `<tr><td>${esc(s.name)}</td><td>${catPill(s.category)}</td><td>${num(s.quantity)}</td><td style='min-width:120px'>${bar(s)}</td><td>${num(s.minQty)}</td><td>${canEdit ? `<button class='btn small' data-act='openSupply' data-id='${esc(s.id)}'>${esc(t('edit'))}</button> <button class='btn small danger' data-act='delSupply' data-id='${esc(s.id)}'>${esc(t('delete'))}</button>` : ''}</td></tr>`).join('');
     const ast = mine('assets').sort((a, b) => String(b.date).localeCompare(String(a.date))).map(a => `<tr><td>${esc(a.name)}</td><td>${esc(a.date)}</td><td>${money(a.price)}</td><td>${canEdit ? `<button class='btn small' data-act='openAsset' data-id='${esc(a.id)}'>${esc(t('edit'))}</button> <button class='btn small danger' data-act='delAsset' data-id='${esc(a.id)}'>${esc(t('delete'))}</button>` : ''}</td></tr>`).join('');
+    const canCat = has('orders.edit');
+    const hiddenKeys = new Set(mine('catalog').filter(c => c.hidden).map(c => String(c.name).trim().toLowerCase()));
+    const listed = new Set(mine('catalog').filter(c => !c.hidden).map(c => String(c.name).trim().toLowerCase()));
+    const fromHistory = [];
+    const seenH = new Set();
+    mine('orders').concat(mine('supplies')).forEach(x => { const n = String(x.item || x.name || '').trim(), k = n.toLowerCase(); if (n && !listed.has(k) && !hiddenKeys.has(k) && !seenH.has(k)) { seenH.add(k); fromHistory.push(n); } });
+    const catRows = mine('catalog').filter(c => !c.hidden).map(c => ({ id: c.id, name: c.name, auto: false }))
+      .concat(fromHistory.map(n => ({ id: '', name: n, auto: true })))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const cat = catRows.map(c => `<tr><td>${esc(c.name)}${c.auto ? ` <span class='pill'>${esc(t('fromHistory'))}</span>` : ''}</td><td>${canCat ? (c.auto
+      ? `<button class='btn small danger' data-act='hideName' data-name='${esc(c.name)}'>${esc(t('delete'))}</button>`
+      : `<button class='btn small' data-act='openCatalog' data-id='${esc(c.id)}'>${esc(t('edit'))}</button> <button class='btn small danger' data-act='delCatalog' data-id='${esc(c.id)}'>${esc(t('delete'))}</button>`) : ''}</td></tr>`).join('');
     return `<div class='page-title'><h2>${esc(t('inventory'))}</h2></div>
-      <div class='card'><div class='page-title'><h3>${esc(t('supplies'))}</h3>${canEdit ? `<button class='btn primary small' data-act='openSupply'>+ ${esc(t('addSupply'))}</button>` : ''}</div>${sup ? table([t('name'), t('quantity'), '', t('minQty'), ''], sup) : noData()}</div>
-      <div class='card' style='margin-top:16px'><div class='page-title'><h3>${esc(t('assets'))}</h3>${canEdit ? `<button class='btn primary small' data-act='openAsset'>+ ${esc(t('addAsset'))}</button>` : ''}</div>${ast ? table([t('name'), t('date'), t('purchasePrice'), ''], ast) : noData()}</div>`;
+      <div class='card'><div class='page-title'><h3>${esc(t('supplies'))}</h3>${canEdit ? `<button class='btn primary small' data-act='openSupply'>+ ${esc(t('addSupply'))}</button>` : ''}</div>${catFilterBar('supplies')}${sup ? table([t('name'), t('category'), t('quantity'), '', t('minQty'), ''], sup) : noData()}</div>
+      <div class='card' style='margin-top:16px'><div class='page-title'><h3>${esc(t('assets'))}</h3>${canEdit ? `<button class='btn primary small' data-act='openAsset'>+ ${esc(t('addAsset'))}</button>` : ''}</div>${ast ? table([t('name'), t('date'), t('purchasePrice'), ''], ast) : noData()}</div>
+      <div class='card' style='margin-top:16px'><div class='page-title'><h3>${esc(t('suggestions'))}</h3>${has('orders.create') ? `<button class='btn primary small' data-act='openCatalog'>+ ${esc(t('addSuggestion'))}</button>` : ''}</div><p class='sub'>${esc(t('suggestionsHelp'))}</p>${cat ? table([t('name'), ''], cat) : noData()}</div>`;
   };
   acts.openSupply = function (el) {
     const id = el && el.dataset ? el.dataset.id : null;
-    const s = id ? S.data.supplies.find(x => x.id === id) : { name: '', quantity: 0, minQty: 5, unit: '' };
+    const s = id ? S.data.supplies.find(x => x.id === id) : { name: '', category: '', quantity: 0, minQty: 5 };
     if (!s) return;
     openModal(`<h3>${esc(id ? t('editSupply') : t('addSupply'))}</h3><input type='hidden' name='id' value='${esc(id || '')}'>
-      ${fld(t('name'), 'name', s.name)}<div class='row2'>${fld(t('quantity'), 'quantity', s.quantity, `type='number' min='0'`)}${fld(t('unit'), 'unit', s.unit || '')}</div>${fld(t('minQty'), 'minQty', s.minQty, `type='number' min='0'`)}${modalButtons('saveSupply')}`);
+      ${fld(t('name'), 'name', s.name)}${sel(t('category'), 'category', catOptions('supplies', s.category), s.category || '')}<div class='row2'>${fld(t('quantity'), 'quantity', s.quantity, `type='number' min='0'`)}${fld(t('minQty'), 'minQty', s.minQty, `type='number' min='0'`)}</div>${modalButtons('saveSupply')}`);
   };
   acts.saveSupply = async function () {
     const f = readForm('#modalRoot');
     if (!String(f.name).trim()) throw new Error(t('needName'));
-    await saveGeneric('supplies', f, { name: String(f.name).trim(), quantity: num(f.quantity), minQty: num(f.minQty), unit: f.unit });
+    await saveGeneric('supplies', f, { name: String(f.name).trim(), category: f.category || '', quantity: num(f.quantity), minQty: num(f.minQty) });
   };
   acts.delSupply = el => askDelete('supplies', el.dataset.id);
   acts.openAsset = function (el) {
@@ -55,20 +125,53 @@
   };
   acts.delAsset = el => askDelete('assets', el.dataset.id);
 
+  acts.openCatalog = function (el) {
+    const id = el && el.dataset ? el.dataset.id : null;
+    const c = id ? S.data.catalog.find(x => x.id === id) : { name: '' };
+    if (!c) return;
+    openModal(`<h3>${esc(id ? t('editSuggestion') : t('addSuggestion'))}</h3><input type='hidden' name='id' value='${esc(id || '')}'>${fld(t('name'), 'name', c.name)}${modalButtons('saveCatalog')}`);
+  };
+  acts.saveCatalog = async function () {
+    const f = readForm('#modalRoot'), name = String(f.name).trim();
+    if (!name) throw new Error(t('needName'));
+    const fields = { name, hidden: false };
+    let id = f.id || null;
+    if (!id) {
+      fields.storeId = S.storeId;
+      // If this name was deleted before, bring that entry back instead of making a copy.
+      const old = mine('catalog').find(c => String(c.name).trim().toLowerCase() === name.toLowerCase());
+      if (old) id = old.id;
+    }
+    await call('data:save', { type: 'catalog', id, fields });
+    closeModal(); await refreshAll(); toast(t('saved'));
+  };
+  acts.hideName = async function (el) {
+    await call('data:save', { type: 'catalog', id: null, fields: { storeId: S.storeId, name: el.dataset.name, hidden: true } });
+    await refreshAll(); toast(t('saved'));
+  };
+  // Deleting a suggestion hides that name everywhere, even if old orders or supplies use it.
+  acts.delCatalog = async function (el) {
+    const c = S.data.catalog.find(x => x.id === el.dataset.id);
+    if (!c) return;
+    await call('data:save', { type: 'catalog', id: c.id, fields: { hidden: true } });
+    await refreshAll(); toast(t('saved'));
+  };
+
   // ---------- expenses ----------
   V.expenses = function () {
     if (!store()) return noStore();
-    const rows = mine('expenses').sort((a, b) => String(b.date).localeCompare(String(a.date))).map(e => `<tr><td>${esc(e.title)}</td><td>${esc(e.category || '')}</td><td>${esc(e.date)}</td><td>${money(e.amount)}</td><td><span class='pill ${e.monthly ? 'amber' : ''}'>${esc(e.monthly ? t('monthly') : t('oneOff'))}</span></td>
+    const shown = mine('expenses').filter(x => !S.catFilter.expenses || x.category === S.catFilter.expenses);
+    const rows = shown.sort((a, b) => String(b.date).localeCompare(String(a.date))).map(e => `<tr><td>${esc(e.title)}</td><td>${catPill(e.category)}</td><td>${esc(e.date)}</td><td>${money(e.amount)}</td><td><span class='pill ${e.monthly ? 'amber' : ''}'>${esc(e.monthly ? t('monthly') : t('oneOff'))}</span></td>
       <td>${has('expenses.edit') ? `<button class='btn small' data-act='openExpense' data-id='${esc(e.id)}'>${esc(t('edit'))}</button> ` : ''}${has('expenses.delete') ? `<button class='btn small danger' data-act='delExpense' data-id='${esc(e.id)}'>${esc(t('delete'))}</button>` : ''}</td></tr>`).join('');
     return `<div class='page-title'><h2>${esc(t('expenses'))}</h2>${has('expenses.create') ? `<button class='btn primary' data-act='openExpense'>+ ${esc(t('addExpense'))}</button>` : ''}</div>
-      <div class='card'>${rows ? table([t('title'), t('category'), t('date'), t('amount'), '', ''], rows) : noData()}</div>`;
+      <div class='card'>${catFilterBar('expenses')}${rows ? table([t('title'), t('category'), t('date'), t('amount'), '', ''], rows) : noData()}</div>`;
   };
   acts.openExpense = function (el) {
     const id = el && el.dataset ? el.dataset.id : null;
     const e = id ? S.data.expenses.find(x => x.id === id) : { title: '', category: '', amount: '', date: today(), monthly: false };
     if (!e) return;
     openModal(`<h3>${esc(id ? t('editExpense') : t('addExpense'))}</h3><input type='hidden' name='id' value='${esc(id || '')}'>
-      ${fld(t('title'), 'title', e.title)}<div class='row2'>${fld(t('category'), 'category', e.category || '')}${fld(t('amount'), 'amount', e.amount, `type='number' min='0'`)}</div>
+      ${fld(t('title'), 'title', e.title)}<div class='row2'>${sel(t('category'), 'category', catOptions('expenses', e.category), e.category || '')}${fld(t('amount'), 'amount', e.amount, `type='number' min='0'`)}</div>
       <div class='row2'>${fld(t('date'), 'date', e.date, `type='date'`)}${sel(t('monthly'), 'monthly', [['no', t('oneOff')], ['yes', t('monthly')]], e.monthly ? 'yes' : 'no')}</div>${modalButtons('saveExpense')}`);
   };
   acts.saveExpense = async function () {
@@ -95,6 +198,17 @@
       const as = sum(mine('assets').filter(x => inR(x.date)).map(x => num(x.price)));
       return { title: t('pnl'), head: [t('item'), t('amount')], rows: [[t('revenue'), money(rev)], [t('orderCosts'), money(oc)], [t('expenses'), money(ex)], [t('assets'), money(as)], [t('profit'), money(rev - oc - ex - as)]] };
     }
+    if (r.kind === 'cats') {
+      const g = {};
+      mine('expenses').forEach(e => {
+        let amt = 0;
+        if (!e.monthly) { if (inR(e.date)) amt = num(e.amount); }
+        else { const a = dt(r.from), b = dt(r.to); for (let i = a.getFullYear() * 12 + a.getMonth(); i <= b.getFullYear() * 12 + b.getMonth(); i++) amt += expenseForMonth(e, Math.floor(i / 12), i % 12); }
+        if (amt) { const k = e.category || t('noCategory'); g[k] = (g[k] || 0) + amt; }
+      });
+      const total = sum(Object.keys(g).map(k => g[k]));
+      return { title: t('spendByCategory'), head: [t('category'), t('amount'), '%'], rows: Object.keys(g).sort((a, b) => g[b] - g[a]).map(k => [k, money(g[k]), (total ? Math.round(g[k] / total * 100) : 0) + '%']) };
+    }
     if (r.kind === 'debts') {
       const rows = mine('customers').map(c => [c.name, c.phone || '', owedBy(c)]).filter(x => x[2] > 0).map(x => [x[0], x[1], money(x[2])]);
       return { title: t('debts'), head: [t('customer'), t('phone'), t('owed')], rows };
@@ -115,7 +229,7 @@
   }
   V.reports = function () {
     if (!store()) return noStore();
-    const kinds = [['sales', t('salesByCustomer')], ['items', t('bestItems')], ['debts', t('debts')]];
+    const kinds = [['sales', t('salesByCustomer')], ['items', t('bestItems')], ['cats', t('spendByCategory')], ['debts', t('debts')]];
     if (has('profit.view')) kinds.unshift(['pnl', t('pnl')]);
     if (!kinds.some(k => k[0] === S.report.kind)) S.report.kind = kinds[0][0];
     const rep = buildReport();
@@ -141,7 +255,7 @@
   };
 
   // ---------- users and roles ----------
-  const canTouch = u => S.user.role === 'superadmin' ? u.role !== 'superadmin' : (u.role === 'accountant' || u.role === 'viewer');
+  const canTouch = u => S.user.role === 'superadmin' ? true : (u.role === 'accountant' || u.role === 'viewer');
   V.users = function () {
     const canManage = has('users.manage');
     const sname = id => { const s = S.data.stores.find(x => x.id === id); return s ? s.name : ''; };
@@ -169,10 +283,10 @@
     const id = el && el.dataset ? el.dataset.id : null;
     const u = id ? S.users.find(x => x.id === id) : { role: 'accountant', stores: [], grant: [], deny: [], fullName: '' };
     if (!u) return;
-    const roles = S.user.role === 'superadmin' ? ['admin', 'accountant', 'viewer'] : ['accountant', 'viewer'];
+    const roles = S.user.role === 'superadmin' ? ['superadmin', 'admin', 'accountant', 'viewer'] : ['accountant', 'viewer'];
     const pstate = p => ((u.grant || []).indexOf(p) >= 0 ? 'grant' : ((u.deny || []).indexOf(p) >= 0 ? 'deny' : ''));
     openModal(`<h3>${esc(id ? t('editUser') : t('addUser'))}</h3><input type='hidden' name='id' value='${esc(id || '')}'>
-      <div class='row2'>${fld(t('fullName'), 'fullName', u.fullName || '')}${id ? '' : fld(t('username'), 'username', '')}</div>
+      <div class='row2'>${fld(t('fullName'), 'fullName', u.fullName || '')}${id ? (S.user.role === 'superadmin' ? fld(t('username'), 'username', u.username || '') : '') : fld(t('username'), 'username', '')}</div>
       ${id ? '' : fld(t('password'), 'password', '', `type='password'`)}
       ${sel(t('role'), 'role', roles.map(r => [r, t(r)]), u.role)}
       <div class='field'><label>${esc(t('storesAccess'))}</label><div class='perm-grid' id='storeChecks'>${S.data.stores.map(s => `<label><input type='checkbox' name='${esc(s.id)}'${(u.stores || []).indexOf(s.id) >= 0 ? ' checked' : ''}> ${esc(s.name)}</label>`).join('')}</div></div>
@@ -183,7 +297,7 @@
     const f = readForm('#modalRoot'), st = readForm('#storeChecks'), ps = readForm('#permSel');
     const stores = S.data.stores.map(s => s.id).filter(i => st[i]);
     const grant = ALL_PERMS.filter(p => ps[p] === 'grant'), deny = ALL_PERMS.filter(p => ps[p] === 'deny');
-    if (f.id) await call('users:update', { id: f.id, data: { fullName: f.fullName, role: f.role, stores, grant, deny } });
+    if (f.id) await call('users:update', { id: f.id, data: Object.assign({ fullName: f.fullName, role: f.role, stores, grant, deny }, S.user.role === 'superadmin' ? { username: f.username } : {}) });
     else await call('users:add', { fullName: f.fullName, username: f.username, password: f.password, role: f.role, stores, grant, deny });
     closeModal(); await refreshAll(); toast(t('saved'));
   };
